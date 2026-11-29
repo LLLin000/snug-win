@@ -30,6 +30,41 @@ public sealed record ScreenConfig
     [JsonPropertyName("name")]
     public string Name { get; init; } = PhoneScreenSpec.Name;
 
+    [JsonPropertyName("baseWidth")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BaseWidth { get; init; }
+
+    public ScreenResolution? Resolution =>
+        FixedNativePixels && Device.Kind == DeviceKind.Phone && Orientation == ScreenOrientation.Portrait
+            ? null
+            : ScreenResolution.Create(Device, Orientation);
+
+    public bool UsesDefaultResolution =>
+        Resolution is not { } res || res.WidthFromStored(BaseWidth) == res.MinWidth;
+
+    public string ResolutionLabel =>
+        Resolution is not { } res || UsesDefaultResolution
+            ? "默认"
+            : res.SizeText(res.WidthFromStored(BaseWidth));
+
+    /// <summary>
+    /// Switches device model. Resets custom BaseWidth back to default only when the device actually changes;
+    /// re-selecting the same model preserves the user's chosen resolution.
+    /// </summary>
+    public ScreenConfig WithDevice(PhoneChoice device)
+    {
+        if (Equals(device, Device)) return this;
+        var nextOrientation = device.Kind == DeviceKind.Computer
+            ? ScreenOrientation.Landscape
+            : Orientation;
+        return this with
+        {
+            Device = device,
+            Orientation = nextOrientation,
+            BaseWidth = null
+        };
+    }
+
     public static ScreenConfig LegacyPhone(PhoneChoice phone, bool enabled = true) => new()
     {
         Id = LegacyPhoneId,
@@ -58,12 +93,14 @@ public sealed record ScreenConfig
         var name = string.IsNullOrWhiteSpace(Name)
             ? SuggestedName(Device with { Kind = kind, Screen = screen }, orientation)
             : Name.Trim();
+        int? baseWidth = kind == DeviceKind.Computer || BaseWidth is <= 0 ? null : BaseWidth;
         return this with
         {
             Id = id,
             Orientation = orientation,
             Device = Device with { Kind = kind, Screen = screen },
-            Name = name
+            Name = name,
+            BaseWidth = baseWidth
         };
     }
 }

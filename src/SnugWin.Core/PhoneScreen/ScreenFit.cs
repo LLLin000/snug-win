@@ -41,26 +41,31 @@ public sealed record ScreenFit : IEquatable<ScreenFit>
 
     public static readonly ScreenFit Standard = FromPhone(PhoneChoice.Standard.Screen);
 
-    public ScreenFit(double ratio)
+    public ScreenFit(double ratio, int? chosen = null)
     {
         Kind = DeviceKind.Phone;
         Orientation = ScreenOrientation.Portrait;
         Ratio = ratio.Clamp(MinRatio, MaxRatio);
-        var widths = new List<int>();
-        int? baseWidth = null;
+        int? standard = null;
         for (int w = MinWidth; w <= MaxWidth; w += Step)
         {
-            if (baseWidth is null && Math.Round(w * Ratio, MidpointRounding.AwayFromZero) >= MinHeight)
-                baseWidth = w;
-            if (baseWidth is not null)
-                widths.Add(w);
+            if (Math.Round(w * Ratio, MidpointRounding.AwayFromZero) >= MinHeight)
+            {
+                standard = w;
+                break;
+            }
         }
-        BaseWidth = baseWidth ?? MaxWidth;
-        if (widths.Count == 0) widths.Add(MaxWidth);
+        int std = standard ?? MaxWidth;
+        int baseWidth = Math.Clamp(chosen ?? std, std, MaxWidth);
+        BaseWidth = baseWidth;
+        var widths = new List<int>();
+        for (int w = baseWidth; w <= MaxWidth; w += Step)
+            widths.Add(w);
+        if (widths.Count == 0) widths.Add(baseWidth);
         Widths = widths;
     }
 
-    private ScreenFit(double ratio, ScreenOrientation orientation, DeviceKind kind, int? wantedWidth)
+    private ScreenFit(double ratio, ScreenOrientation orientation, DeviceKind kind, int? wantedWidth, int? chosen = null)
     {
         Kind = kind;
         Orientation = orientation;
@@ -82,7 +87,9 @@ public sealed record ScreenFit : IEquatable<ScreenFit>
         int minW = orientation == ScreenOrientation.Portrait ? MinShortSide : MinLongSide;
         int minH = orientation == ScreenOrientation.Portrait ? MinLongSide : MinShortSide;
         int threshold = Math.Max(minW, (int)Math.Ceiling((minH - 0.5) / Ratio));
-        int clampedBase = Math.Min(Math.Max(wantedWidth ?? threshold, threshold), Math.Max(threshold, limit));
+        int standard = Math.Min(Math.Max(wantedWidth ?? threshold, threshold), Math.Max(threshold, limit));
+        int top = standard + (Math.Min(standard * 2, Math.Max(standard, limit)) - standard) / Step * Step;
+        int clampedBase = Math.Clamp(chosen ?? standard, standard, Math.Max(standard, top));
         BaseWidth = clampedBase;
 
         var list = new List<int>();
@@ -118,7 +125,8 @@ public sealed record ScreenFit : IEquatable<ScreenFit>
     public static ScreenFit FromDevice(
         PhoneScreenSpecData device,
         DeviceKind kind,
-        ScreenOrientation orientation)
+        ScreenOrientation orientation,
+        int? width = null)
     {
         double s = device.Width;
         double l = device.Height;
@@ -126,13 +134,13 @@ public sealed record ScreenFit : IEquatable<ScreenFit>
         return (kind, orientation) switch
         {
             (DeviceKind.Phone, ScreenOrientation.Portrait) =>
-                new ScreenFit(l / s - 2.0 * UuInset / (device.Points ?? AssumedPoints)),
+                new ScreenFit(l / s - 2.0 * UuInset / (device.Points ?? AssumedPoints), width),
 
             (DeviceKind.Phone, ScreenOrientation.Landscape) =>
-                CreatePhoneLandscape(s, l, device.Points),
+                CreatePhoneLandscape(s, l, device.Points, width),
 
             (DeviceKind.Tablet, _) =>
-                CreateTablet(s, l, device.Points, orientation),
+                CreateTablet(s, l, device.Points, orientation, width),
 
             (DeviceKind.Computer, ScreenOrientation.Landscape) =>
                 new ScreenFit((s - (device.Notch ?? 0)) / l, ScreenOrientation.Landscape, DeviceKind.Computer, device.Height),
@@ -144,20 +152,20 @@ public sealed record ScreenFit : IEquatable<ScreenFit>
         };
     }
 
-    private static ScreenFit CreatePhoneLandscape(double shortSide, double longSide, int? pointsSpec)
+    private static ScreenFit CreatePhoneLandscape(double shortSide, double longSide, int? pointsSpec, int? chosen)
     {
         double points = pointsSpec ?? AssumedPoints;
         double ratio = points / (longSide * points / shortSide - UuLandscapeInsets);
-        return new ScreenFit(ratio, ScreenOrientation.Landscape, DeviceKind.Phone, null);
+        return new ScreenFit(ratio, ScreenOrientation.Landscape, DeviceKind.Phone, null, chosen);
     }
 
-    private static ScreenFit CreateTablet(double shortSide, double longSide, int? pointsSpec, ScreenOrientation orientation)
+    private static ScreenFit CreateTablet(double shortSide, double longSide, int? pointsSpec, ScreenOrientation orientation, int? chosen)
     {
         double points = pointsSpec ?? AssumedTabletPoints;
         double across = orientation == ScreenOrientation.Portrait ? points : longSide * points / shortSide;
         double ratio = orientation == ScreenOrientation.Portrait ? longSide / shortSide : shortSide / longSide;
         int wantedWidth = (int)Math.Round(across / TabletScale, MidpointRounding.AwayFromZero);
-        return new ScreenFit(ratio, orientation, DeviceKind.Tablet, wantedWidth);
+        return new ScreenFit(ratio, orientation, DeviceKind.Tablet, wantedWidth, chosen);
     }
 
     public SizeD Size(int width) => _nativePixels is { } pixels

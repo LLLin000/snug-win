@@ -71,6 +71,7 @@ public partial class SettingsWindow : Window
         string MainActionLabel,
         string OtherOrientationLabel,
         Visibility OtherOrientationVisibility,
+        Visibility ResolutionVisibility,
         Visibility MainBadgeVisibility,
         Visibility ReadyBadgeVisibility,
         Visibility PreviewVisibility,
@@ -182,7 +183,13 @@ public partial class SettingsWindow : Window
             PhoneModelText.Text = primaryDevice.Model ?? "自定义比例";
             var fit = ScreenPlan.FitOf(primaryCfg);
             var (pxW, pxH) = fit.PixelSize(fit.BaseWidth);
-            PhoneSpecText.Text = $"{pxW} × {pxH} · {fit.TargetDpiPercent(fit.BaseWidth)}%";
+            PhoneSpecText.Text = primaryCfg.UsesDefaultResolution
+                ? $"{pxW} × {pxH} · {fit.TargetDpiPercent(fit.BaseWidth)}%"
+                : $"{pxW} × {pxH} · {primaryCfg.ResolutionLabel}";
+            bool canAdjustPrimaryRes = primaryCfg.Resolution is not null;
+            HomeResolutionBtn.Visibility = canAdjustPrimaryRes ? Visibility.Visible : Visibility.Collapsed;
+            HomeResBtnCol.Width = canAdjustPrimaryRes ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            HomeResGapCol.Width = canAdjustPrimaryRes ? new GridLength(6) : new GridLength(0);
             double ratio = (double)pxW / Math.Max(1, pxH);
             if (ratio >= 1.0)
             {
@@ -323,6 +330,9 @@ public partial class SettingsWindow : Window
     private void OnReenterClick(object sender, RoutedEventArgs e) => _controller.ReenterScreen();
     private void OnOpenPreview(object sender, RoutedEventArgs e) => _controller.OpenScreenPreview(_controller.PrimaryTouchScreenId);
 
+    private void OnOpenPrimaryResolution(object sender, RoutedEventArgs e) =>
+        new ResolutionWindow(_controller, _controller.PrimaryTouchScreenId) { Owner = this }.ShowDialog();
+
     private void OnOpenModels(object sender, RoutedEventArgs e) =>
         new PhoneModelWindow(_controller, _controller.PrimaryTouchScreenId) { Owner = this }.ShowDialog();
 
@@ -336,7 +346,10 @@ public partial class SettingsWindow : Window
             string orientLabel = s.Orientation.DisplayName();
             var fit = ScreenPlan.FitOf(s);
             var (pxW, pxH) = fit.PixelSize(fit.BaseWidth);
-            string summary = $"{s.Device.Model ?? "自定义"} · {pxW} × {pxH}";
+            string resSuffix = s.Resolution is not null && !s.UsesDefaultResolution
+                ? $" · 分辨率 {s.ResolutionLabel}"
+                : string.Empty;
+            string summary = $"{s.Device.Model ?? (s.Device.Kind.IsTouch() ? "自定义比例" : "自定义")} · {pxW} × {pxH}{resSuffix}";
             string status = state.ScreenPhase switch
             {
                 PhoneScreenPhase.Ready => "已连接",
@@ -356,6 +369,7 @@ public partial class SettingsWindow : Window
                 MainActionLabel: isMain ? "取消常驻" : "设为常驻",
                 OtherOrientationLabel: otherLabel,
                 OtherOrientationVisibility: otherVisibility,
+                ResolutionVisibility: s.Resolution is not null ? Visibility.Visible : Visibility.Collapsed,
                 MainBadgeVisibility: isMain ? Visibility.Visible : Visibility.Collapsed,
                 ReadyBadgeVisibility: state.ScreenPhase == PhoneScreenPhase.Ready ? Visibility.Visible : Visibility.Collapsed,
                 PreviewVisibility: s.Device.Kind.IsTouch() ? Visibility.Visible : Visibility.Collapsed,
@@ -454,6 +468,12 @@ public partial class SettingsWindow : Window
     {
         if (sender is System.Windows.Controls.Button { Tag: string id })
             _controller.OpenScreenPreview(id);
+    }
+
+    private void OnAdjustScreenResolutionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: string id })
+            new ResolutionWindow(_controller, id) { Owner = this }.ShowDialog();
     }
 
     private void OnSwapScreenModelClick(object sender, RoutedEventArgs e)

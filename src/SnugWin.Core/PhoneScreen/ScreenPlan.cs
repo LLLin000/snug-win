@@ -33,7 +33,10 @@ public static class ScreenPlan
     public static ScreenFit FitOf(ScreenConfig screen) =>
         screen is { FixedNativePixels: true, Device.Kind: DeviceKind.Phone, Orientation: ScreenOrientation.Portrait }
             ? ScreenFit.FromNativePhone(screen.Device.Screen)
-            : ScreenFit.FromDevice(screen.Device.Screen, screen.Device.Kind, screen.Orientation);
+            : Fit(screen.Device, screen.Orientation, screen.BaseWidth);
+
+    public static ScreenFit Fit(PhoneChoice device, ScreenOrientation orientation, int? width = null) =>
+        ScreenFit.FromDevice(device.Screen, device.Kind, orientation, width);
 
     /// <summary>
     /// Keep only the screens that suit the current controller during a remote session.

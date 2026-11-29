@@ -33,6 +33,7 @@ public interface IWindowControl
 {
     Task<bool> ExistsAsync(WindowKey window);
     Task<bool> IsShownAsync(WindowKey window);
+    Task<bool> WithdrawnAsync(WindowKey window) => Task.FromResult(false);
     Task<WindowLook?> LookAsync(WindowKey window);
     Task<RectD?> MoveAsync(WindowKey window, RectD frame);
     Task SetFullScreenAsync(WindowKey window, bool on);

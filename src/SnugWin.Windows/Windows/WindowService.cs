@@ -41,6 +41,17 @@ public sealed class WindowService : IWindowControl
         return Task.FromResult(IsWindowOnScreen(hwnd, window.Pid));
     }
 
+    public Task<bool> WithdrawnAsync(WindowKey window)
+    {
+        var hwnd = (IntPtr)window.Handle;
+        if (!Win32.IsWindow(hwnd)) return Task.FromResult(false);
+        Win32.GetWindowThreadProcessId(hwnd, out int pid);
+        if (pid != window.Pid) return Task.FromResult(false);
+        // Hide-on-close apps (e.g. WeChat, Feishu, Clash Verge) keep the HWND alive via SW_HIDE:
+        // not visible and not minimized (unlike iconic or DWM-cloaked virtual-desktop windows).
+        return Task.FromResult(!Win32.IsWindowVisible(hwnd) && !Win32.IsIconic(hwnd));
+    }
+
     public Task<WindowLook?> LookAsync(WindowKey window)
     {
         var hwnd = (IntPtr)window.Handle;
@@ -49,6 +60,8 @@ public sealed class WindowService : IWindowControl
         if (pid != window.Pid) return Task.FromResult<WindowLook?>(null);
 
         bool minimized = Win32.IsIconic(hwnd);
+        if (!minimized && !Win32.IsWindowVisible(hwnd))
+            return Task.FromResult<WindowLook?>(null);
         RectD bounds;
         if (minimized)
         {

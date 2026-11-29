@@ -125,9 +125,9 @@ public sealed class ExpandedCoreTests
         Assert.Equal(3, termEntry.ReturnedAs(new WindowKey(1, 555)).Zoom);
         Assert.Equal(0, termEntry.ReturnedAs(new WindowKey(2, 555)).Zoom);
 
-        // Prune expired & cap limit
+        // Prune expired & cap limit (use distinct window keys since v2.9.1 deduplicates identical records)
         for (int i = 0; i < 25; i++)
-            book.Add(new LeftBehindEntry { Record = r1, Since = t0.AddSeconds(i) });
+            book.Add(new LeftBehindEntry { Record = r1 with { Window = new WindowKey(10 + i, (ulong)(1000 + i)) }, Since = t0.AddSeconds(i) });
         book.Prune(t0.AddDays(1));
         Assert.Equal(LeftBehindBook.Limit, book.Entries.Count);
 

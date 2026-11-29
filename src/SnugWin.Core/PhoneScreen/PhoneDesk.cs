@@ -90,6 +90,7 @@ public sealed class PhoneDesk
     private const double StalledFollow = 60.0;
     private const double StalledPoll = 1.0;
     private const double ReplaceWait = 10.0;
+    private const double UnshownConfirm = 1.0;
     private const double DisplayRecoveryDebounce = 1.0;
     private static readonly double[] DisplayRecoveryDelays = [5.0, 15.0, 30.0];
 
@@ -603,18 +604,30 @@ public sealed class PhoneDesk
                 if (_placement is not { } p) return;
                 if (!await _windows.ExistsAsync(p.Window.Key))
                 {
-                    Log.Info($"手机屏上的 {p.Window.Label} 在外部关闭，回到 App 资源库");
-                    SetPlacement(null);
-                    State = State with { ListVisible = true };
-                    var known = new HashSet<WindowKey>(p.Known) { p.Window.Key };
-                    _replaced = (p.Window.Key.Pid, known, _timeline.Now + ReplaceWait);
-                    await LeaveBehindAsync(p.Record);
-                    await MatchWidthAsync();
+                    await LostOutsideAsync(p, "在外部关闭");
                     return;
                 }
                 if (!State.ListVisible && !await _windows.IsShownAsync(p.Window.Key))
                 {
-                    Log.Info($"手机屏上的 {p.Window.Label} 不在屏上了，回到 App 资源库");
+                    await _timeline.SleepAsync(UnshownConfirm);
+                    if (State.ListVisible || _placement is not { } still || still.Window.Key != p.Window.Key)
+                        return;
+                    if (!await _windows.ExistsAsync(p.Window.Key))
+                    {
+                        await LostOutsideAsync(p, "在外部关闭");
+                        return;
+                    }
+                    if (await _windows.IsShownAsync(p.Window.Key))
+                    {
+                        Log.Info($"屏上的 {p.Window.Label} 一时没显示（进出全屏时会这样），再看已经显示，不回资源库");
+                        return;
+                    }
+                    if (await _windows.WithdrawnAsync(p.Window.Key))
+                    {
+                        await LostOutsideAsync(p, "被 App 收起来了（点关闭只是收起来），算在外部关闭");
+                        return;
+                    }
+                    Log.Info($"屏上的 {p.Window.Label} 不在屏上了（最小化或 App 被隐藏），回到 App 资源库");
                     State = State with { ListVisible = true };
                     await MatchWidthAsync();
                 }
@@ -624,6 +637,17 @@ public sealed class PhoneDesk
                 _verifying = false;
             }
         });
+    }
+
+    private async Task LostOutsideAsync(Placement p, string how)
+    {
+        Log.Info($"屏上的 {p.Window.Label}（窗口 {p.Window.Key.Handle}）{how}，回到 App 资源库");
+        SetPlacement(null);
+        State = State with { ListVisible = true };
+        var known = new HashSet<WindowKey>(p.Known) { p.Window.Key };
+        _replaced = (p.Window.Key.Pid, known, _timeline.Now + ReplaceWait);
+        await LeaveBehindAsync(p.Record);
+        await MatchWidthAsync();
     }
 
     public void SetRemote(bool on)
@@ -1069,18 +1093,21 @@ public sealed class PhoneDesk
 
     private async Task ReshapeAsync(uint id)
     {
+        var oldFit = _displays.FitOf(id);
+        bool ratioChanged = oldFit is null || Math.Abs(oldFit.Ratio - Fit.Ratio) > 1e-4;
         if (!await _displays.ReshapeAsync(id, Fit))
         {
             await HandleReshapeFailureAsync(id);
             return;
         }
-        State = State with { Notice = new DeskNotice.Reshaped() };
+        if (ratioChanged)
+            State = State with { Notice = new DeskNotice.Reshaped() };
         if (_placement is not { } p) return;
         p.Width = Fit.BaseWidth;
         p.Settled = null;
         if (!State.ListVisible)
         {
-            Log.Info($"换了比例，{p.Window.Label} 按新比例重新铺满");
+            Log.Info($"换了比例或分辨率，{p.Window.Label} 按新档位重新铺满");
             await FillAsync(p, id);
         }
         SetPlacement(p);
@@ -1238,6 +1265,11 @@ public sealed class PhoneDesk
     private async Task RevealAsync()
     {
         if (_display is not { } d || _placement is not { } p) return;
+        if (await _windows.LookAsync(p.Window.Key) is null && await _windows.WithdrawnAsync(p.Window.Key))
+        {
+            await LostOutsideAsync(p, "被 App 收起来了（点关闭只是收起来），算在外部关闭");
+            return;
+        }
         await SwitchWidthAsync(d.Id, p.Width);
         await RefillAsync("回到窗口");
         State = State with { ListVisible = false };
@@ -1321,7 +1353,7 @@ public sealed class PhoneDesk
         if (look.FullScreen)
         {
             await _windows.SetFullScreenAsync(window.Key, false);
-            if ((await _windows.LookAsync(window.Key))?.Frame is { } windowed)
+            if (transferredRecord is null && owedIdx is null && (await _windows.LookAsync(window.Key))?.Frame is { } windowed)
             {
                 next.Record.Original = OriginalFrame(windowed, id);
                 WriteRecord(next.Record);
@@ -1633,6 +1665,12 @@ public sealed class PhoneDesk
             record.Zoom = 0;
             WriteRecord(record);
         }
+        var look = await _windows.LookAsync(record.Window);
+        if (look is null)
+            return await StuckOrGoneAsync(record, "读不到");
+        if (look.FullScreen)
+            await _windows.SetFullScreenAsync(record.Window, false);
+
         var got = await _windows.MoveAsync(record.Window, record.Original);
         if (got is null)
             return await StuckOrGoneAsync(record, "挪不动");
@@ -1737,8 +1775,6 @@ public sealed class PhoneDesk
     private async Task PutBackBroughtAsync(WindowKey key)
     {
         if (!_brought.TryGetValue(key, out var record)) return;
-        if ((await _windows.LookAsync(key))?.FullScreen == true)
-            await _windows.SetFullScreenAsync(key, false);
 
         if (await PutBackAsync(record) is { } left)
         {
@@ -1763,10 +1799,35 @@ public sealed class PhoneDesk
     private async Task PruneMissingBroughtAsync()
     {
         bool changed = false;
+        var bounds = _display is { } d ? _displays.BoundsOf(d.Id) : null;
         foreach (var key in _brought.Keys.ToList())
         {
+            if (!_brought.TryGetValue(key, out var record)) continue;
             if (!await _windows.ExistsAsync(key))
             {
+                Log.Info($"电脑屏上的 {record.Label}（窗口 {key.Handle}）在外部关闭，不再记着原处");
+                _brought.Remove(key);
+                changed = true;
+                continue;
+            }
+            var look = await _windows.LookAsync(key);
+            if (look is null)
+            {
+                if (await _windows.WithdrawnAsync(key))
+                {
+                    await _timeline.SleepAsync(UnshownConfirm);
+                    if (await _windows.WithdrawnAsync(key))
+                    {
+                        Log.Info($"电脑屏上的 {record.Label}（窗口 {key.Handle}）被 App 收起来了，算在外部关闭，不再记着原处");
+                        _brought.Remove(key);
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+            if (!look.Minimized && bounds is { } b && !b.Contains(look.Frame.Center))
+            {
+                Log.Info($"电脑屏上的 {record.Label} 被挪去了别的屏（{look.Frame.Short}），不再拽回来");
                 _brought.Remove(key);
                 changed = true;
             }
@@ -1827,12 +1888,19 @@ public sealed class PhoneDesk
 
     private async Task<PhoneRecord?> StuckOrGoneAsync(PhoneRecord record, string what)
     {
-        if (await _windows.ExistsAsync(record.Window))
+        if (!await _windows.ExistsAsync(record.Window))
+        {
+            Log.Info($"{record.Label}（窗口 {record.Window.Handle}）已经关了，等它回来再还");
+        }
+        else if (await _windows.WithdrawnAsync(record.Window))
+        {
+            Log.Info($"{record.Label}（窗口 {record.Window.Handle}）被 App 收起来了（{what}），等它再拿出来时还");
+        }
+        else
         {
             Log.Warn($"{record.Label} 还在，但{what}，还原记录留着，稍后再放回");
             return record;
         }
-        Log.Info($"{record.Label} 已经关了，等它回来再还");
         await LeaveBehindAsync(record);
         return null;
     }
@@ -1923,7 +1991,7 @@ public sealed class PhoneDesk
             foreach (int pid in await _apps.PidsAsync(appId!))
             {
                 var frames = await _windows.FramesAsync(pid);
-                var candidates = frames.Where(kv => !skip.Contains(kv.Key) && _leftBehind.Awaits(appId!, kv.Value.Size)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                var candidates = frames.Where(kv => !skip.Contains(kv.Key) && _leftBehind.Awaits(appId!, kv.Key, kv.Value.Size)).ToDictionary(kv => kv.Key, kv => kv.Value);
                 if (candidates.Count == 0) continue;
                 foreach (var win in await _windows.ShownWindowsAsync(pid))
                 {
@@ -1943,17 +2011,21 @@ public sealed class PhoneDesk
             await PlaceOnItsOwnAsync(window);
             return;
         }
-        var owed = _leftBehind.Entries[index].ReturnedAs(window.Key);
+        var entry = _leftBehind.Entries[index];
+        var owed = entry.ReturnedAs(window.Key);
         if (owed.Zoom != 0)
         {
             if (!await _windows.ZoomAsync(window.Key, -owed.Zoom)) return;
-            _leftBehind.Entries[index].Record.Zoom = 0;
+            entry.Record.Zoom = 0;
             SaveLeftBehind();
         }
+        if ((await _windows.LookAsync(window.Key))?.FullScreen == true)
+            await _windows.SetFullScreenAsync(window.Key, false);
         if (await _windows.MoveAsync(window.Key, owed.Original) is not { } got) return;
+        string how = entry.Record.Window == window.Key ? "同一个窗口" : "换了编号，大小是 Snug 铺成的";
         _leftBehind.RemoveAt(index);
         SaveLeftBehind();
-        Log.Info($"{window.Label} 带着手机屏上的样子回来了，放回原位 {got.Short}");
+        Log.Info($"{window.Label}（窗口 {window.Key.Handle}，{how}）回来了，放回原位 {got.Short}");
     }
 
     private async Task<bool> ChangeZoomAsync(int delta)

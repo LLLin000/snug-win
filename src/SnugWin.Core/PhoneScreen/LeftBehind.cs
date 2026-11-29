@@ -38,6 +38,7 @@ public sealed class LeftBehindBook
     public void Add(LeftBehindEntry entry)
     {
         if (entry.Record.Filled is null) return;
+        if (Entries.Any(e => Equals(e.Record, entry.Record))) return;
         Entries.Add(entry);
     }
 
@@ -54,18 +55,20 @@ public sealed class LeftBehindBook
     public bool Awaits(string appId, SizeD size) =>
         Entries.Any(e => string.Equals(e.Record.AppId, appId, StringComparison.OrdinalIgnoreCase) && IsFilled(e, size));
 
+    public bool Awaits(string appId, WindowKey window, SizeD size) =>
+        Entries.Any(e =>
+            string.Equals(e.Record.AppId, appId, StringComparison.OrdinalIgnoreCase)
+            && (e.Record.Window == window || IsFilled(e, size)));
+
     public int? Match(WindowInfo window, RectD frame)
     {
-        var candidates = new List<int>();
+        var mine = new List<int>();
         for (int i = 0; i < Entries.Count; i++)
         {
-            if (string.Equals(Entries[i].Record.AppId, window.AppId, StringComparison.OrdinalIgnoreCase)
-                && IsFilled(Entries[i], frame.Size))
-            {
-                candidates.Add(i);
-            }
+            if (string.Equals(Entries[i].Record.AppId, window.AppId, StringComparison.OrdinalIgnoreCase))
+                mine.Add(i);
         }
-        if (candidates.Count == 0) return null;
+        if (mine.Count == 0) return null;
 
         int? Newest(IEnumerable<int> indices)
         {
@@ -78,9 +81,14 @@ public sealed class LeftBehindBook
             return best;
         }
 
-        return Newest(candidates.Where(i => Entries[i].Record.Window == window.Key))
-            ?? Newest(candidates.Where(i => Entries[i].Record.Title == window.Title))
-            ?? Newest(candidates);
+        if (Newest(mine.Where(i => Entries[i].Record.Window == window.Key)) is { } same)
+            return same;
+
+        var sized = mine.Where(i => IsFilled(Entries[i], frame.Size)).ToList();
+        if (sized.Count == 0) return null;
+
+        return Newest(sized.Where(i => Entries[i].Record.Title == window.Title))
+            ?? Newest(sized);
     }
 
     private static bool IsFilled(LeftBehindEntry entry, SizeD size)

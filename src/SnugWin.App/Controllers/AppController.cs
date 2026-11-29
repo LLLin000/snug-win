@@ -1211,15 +1211,30 @@ public sealed class AppController : ILogSink
     public void SelectScreenDevice(string screenId, PhoneChoice choice)
     {
         var resolved = Catalog.Resolve(choice);
-        _config = _config.WithScreenUpdated(screenId, s =>
-        {
-            var nextOrientation = resolved.Kind == DeviceKind.Computer
-                ? SnugWin.Core.PhoneScreen.ScreenOrientation.Landscape
-                : s.Orientation;
-            return s with { Device = resolved, Orientation = nextOrientation };
-        });
+        _config = _config.WithScreenUpdated(screenId, s => s.WithDevice(resolved));
         _configStore.Save(_config);
         OnTick();
+        RefreshPreviewIfOpen(screenId);
+        UiStateChanged?.Invoke();
+    }
+
+    public void SetScreenResolution(string screenId, int? baseWidth)
+    {
+        var current = GetScreenConfig(screenId);
+        if (current?.Resolution is not { } res) return;
+        int? stored = baseWidth is { } w ? res.Stored(res.WidthFromStored(w)) : null;
+        if (current.BaseWidth == stored) return;
+
+        _config = _config.WithScreenUpdated(screenId, s => s with { BaseWidth = stored });
+        _configStore.Save(_config);
+        Log.Info($"虚拟屏「{current.Name}」分辨率 → {(stored is { } v ? res.SizeText(v) : "默认")}");
+        OnTick();
+        RefreshPreviewIfOpen(screenId);
+        UiStateChanged?.Invoke();
+    }
+
+    private void RefreshPreviewIfOpen(string screenId)
+    {
         if (_previewHomeWindow is { IsLoaded: true })
         {
             var target = _config.EffectiveScreens().FirstOrDefault(s => string.Equals(s.Id, screenId, StringComparison.OrdinalIgnoreCase))
@@ -1233,7 +1248,6 @@ public sealed class AppController : ILogSink
                     target.Device);
             }
         }
-        UiStateChanged?.Invoke();
     }
 
     public void SetScreenEnabled(string screenId, bool enabled)

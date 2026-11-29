@@ -14,7 +14,7 @@ namespace SnugWin.App.Views;
 
 public partial class PhoneHomeWindow : Window
 {
-    public enum SubPage { None, Search, PhoneModel }
+    public enum SubPage { None, Search, PhoneModel, Resolution }
 
     public sealed class RunningAppVm
     {
@@ -182,6 +182,9 @@ public partial class PhoneHomeWindow : Window
     private DeskWorkKind? _lastWorkKind;
     private string? _lastRunningSig;
     private string? _lastAllSig;
+    private ScreenResolution? _draftResolution;
+    private int _draftResolutionWidth;
+    private bool _suppressTouchResSlider;
 
     public bool AcceptsKeys => _subPage != SubPage.None;
 
@@ -242,6 +245,7 @@ public partial class PhoneHomeWindow : Window
         HomeTopRow.Margin = new Thickness(20, 12, trailing, 0);
         SearchTopRow.Margin = new Thickness(20, 12, trailing, 12);
         ModelTopRow.Margin = new Thickness(20, 12, trailing, 0);
+        ResolutionTopRow.Margin = new Thickness(20, 12, trailing, 0);
     }
 
     private void UpdateResponsiveLayout()
@@ -249,6 +253,26 @@ public partial class PhoneHomeWindow : Window
         bool landscape = IsLandscapeLayout;
         if (_allAppsUniformGrid is not null)
             _allAppsUniformGrid.Columns = landscape ? 6 : 4;
+        if (landscape)
+        {
+            ResRowPreview.Height = new GridLength(1, GridUnitType.Star);
+            ResRowControls.Height = new GridLength(0);
+            ResColPreview.Width = new GridLength(1.15, GridUnitType.Star);
+            ResColControls.Width = new GridLength(0.95, GridUnitType.Star);
+            Grid.SetRow(TouchResolutionControls, 0);
+            Grid.SetColumn(TouchResolutionControls, 1);
+            TouchResolutionControls.Margin = new Thickness(16, 0, 0, 0);
+        }
+        else
+        {
+            ResRowPreview.Height = new GridLength(1, GridUnitType.Star);
+            ResRowControls.Height = GridLength.Auto;
+            ResColPreview.Width = new GridLength(1, GridUnitType.Star);
+            ResColControls.Width = new GridLength(0);
+            Grid.SetRow(TouchResolutionControls, 1);
+            Grid.SetColumn(TouchResolutionControls, 0);
+            TouchResolutionControls.Margin = new Thickness(0, 14, 0, 0);
+        }
         _lastRunningSig = null;
         RefreshRunningAndAll();
     }
@@ -344,6 +368,10 @@ public partial class PhoneHomeWindow : Window
         {
             RefreshModelPage();
         }
+        else if (_subPage == SubPage.Resolution)
+        {
+            SyncResolutionPageIfDeviceChanged();
+        }
     }
 
     private void ShowPreviewReadOnlyNotice()
@@ -367,6 +395,7 @@ public partial class PhoneHomeWindow : Window
         HomePageView.Visibility = _subPage == SubPage.None ? Visibility.Visible : Visibility.Collapsed;
         SearchPageView.Visibility = _subPage == SubPage.Search ? Visibility.Visible : Visibility.Collapsed;
         ModelPageView.Visibility = _subPage == SubPage.PhoneModel ? Visibility.Visible : Visibility.Collapsed;
+        ResolutionPageView.Visibility = _subPage == SubPage.Resolution ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateBusyOverlay(PhoneDeskState st)
@@ -400,11 +429,11 @@ public partial class PhoneHomeWindow : Window
             case DeskWorkKind.Reshaping:
                 BusyIcon.Source = null;
                 var dev = _controller.GetScreenConfig(_screenId)?.Device ?? _controller.Config.Phone;
-                BusyTitle.Text = dev.Model ?? "自定义";
+                BusyTitle.Text = dev.Model ?? "自定义比例";
                 var sc = dev.Screen;
                 BusySubtitle.Text = $"{sc.Width} × {sc.Height}";
                 BusySubtitle.Visibility = Visibility.Visible;
-                BusyStatus.Text = "正在调整屏幕比例";
+                BusyStatus.Text = "正在调整屏幕";
                 break;
 
             case DeskWorkKind.Dismissing:
@@ -443,7 +472,7 @@ public partial class PhoneHomeWindow : Window
                 _controller.IsLaunchOnlyOwner
                     ? "在设置页或托盘点击「一键重启远控」重新识别后，点按位置才准确"
                     : "在远控中切到其他屏幕再切回，点按位置才准确"),
-            DeskNotice.ReshapeFailed => ("屏幕比例未能调整", "下次连接时生效"),
+            DeskNotice.ReshapeFailed => ("屏幕未能调整", "下次连接时生效"),
             DeskNotice.KeptOnDismiss => ("窗口已还原", "屏幕保留，可在远控中切换屏幕"),
             DeskNotice.CircuitBreakerTripped => ("已触发建屏熔断保护", "防止屏幕闪烁，请确认驱动正常后在界面重新开启"),
             DeskNotice.ZoomLeftBehind z => ($"{z.App} 窗口已关闭", $"再打开时字号若偏大，按 {z.Steps} 次 Ctrl+- 复原"),
@@ -694,8 +723,31 @@ public partial class PhoneHomeWindow : Window
         string q = ModelSearchBox.Text.Trim();
         var cfgScreen = _controller.GetScreenConfig(_screenId);
         var current = cfgScreen?.Device ?? _controller.Config.Phone;
-        CurrentModelTitle.Text = current.Model ?? "自定义";
+        CurrentModelTitle.Text = current.Model ?? "自定义比例";
         CurrentModelSize.Text = $"{current.Screen.Width} × {current.Screen.Height}";
+
+        if (cfgScreen?.Resolution is { } res && string.IsNullOrEmpty(q))
+        {
+            ResolutionEntrySection.Visibility = Visibility.Visible;
+            int activeW = res.WidthFromStored(cfgScreen.BaseWidth);
+            ModelResolutionValue.Text = cfgScreen.ResolutionLabel;
+            if (res.ClarityAt(activeW) is { } clarity)
+            {
+                ModelResolutionClarity.Text = $"· {clarity.ShortText}";
+                ModelResolutionClarity.Foreground = clarity.IsSharp
+                    ? ResolveThemeBrush("SuccessText", Color.FromRgb(0x16, 0xA3, 0x4A))
+                    : ResolveThemeBrush("PhoneSecondaryText", Color.FromRgb(0x6B, 0x72, 0x80));
+                ModelResolutionClarity.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ModelResolutionClarity.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            ResolutionEntrySection.Visibility = Visibility.Collapsed;
+        }
 
         if (current.Model is null && string.IsNullOrEmpty(CustomWidthBox.Text) && string.IsNullOrEmpty(CustomHeightBox.Text))
         {
@@ -714,6 +766,128 @@ public partial class PhoneHomeWindow : Window
                 multiKind ? $"{b.Name} · {b.Kind.DisplayName()}" : b.Name,
                 b.Models.Select(m => new ModelItemVm(m, m.Id == current.Model)).ToList()))
             .ToList();
+    }
+
+    private void OnOpenResolutionPage(object sender, RoutedEventArgs e)
+    {
+        var cfgScreen = _controller.GetScreenConfig(_screenId);
+        if (cfgScreen?.Resolution is not { } res) return;
+        _draftResolution = res;
+        _draftResolutionWidth = res.WidthFromStored(cfgScreen.BaseWidth);
+        _subPage = SubPage.Resolution;
+        ApplyDraftResolutionToControls();
+        UpdatePageVisibility();
+        _controller.SyncSubPageActivation(_screenId, focus: true);
+    }
+
+    private void SyncResolutionPageIfDeviceChanged()
+    {
+        var cfgScreen = _controller.GetScreenConfig(_screenId);
+        if (cfgScreen?.Resolution is not { } res)
+        {
+            CloseSubPage();
+            return;
+        }
+        if (!Equals(res, _draftResolution))
+        {
+            _draftResolution = res;
+            _draftResolutionWidth = res.WidthFromStored(cfgScreen.BaseWidth);
+            ApplyDraftResolutionToControls();
+        }
+    }
+
+    private void ApplyDraftResolutionToControls()
+    {
+        if (_draftResolution is not { } res) return;
+        _suppressTouchResSlider = true;
+        TouchResSlider.Minimum = res.MinWidth;
+        TouchResSlider.Maximum = res.MaxWidth;
+        TouchResSlider.SmallChange = ScreenFit.Step;
+        TouchResSlider.LargeChange = ScreenFit.Step * 4;
+        TouchResSlider.Value = _draftResolutionWidth;
+        _suppressTouchResSlider = false;
+
+        TouchResReadout.Text = res.Readout(_draftResolutionWidth);
+        if (res.ClarityAt(_draftResolutionWidth) is { } clarity)
+        {
+            TouchResClarity.Visibility = Visibility.Visible;
+            TouchResClarity.Text = (clarity.IsSharp ? "✓ " : "◐ ") + clarity.Text;
+            TouchResClarity.Foreground = clarity.IsSharp
+                ? ResolveThemeBrush("SuccessText", Color.FromRgb(0x16, 0xA3, 0x4A))
+                : ResolveThemeBrush("PhoneSecondaryText", Color.FromRgb(0x6B, 0x72, 0x80));
+        }
+        else
+        {
+            TouchResClarity.Visibility = Visibility.Collapsed;
+        }
+        TouchResSharpestBtn.Visibility = res.Sharpest.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        TouchResResetBtn.Visibility = _draftResolutionWidth == res.MinWidth ? Visibility.Collapsed : Visibility.Visible;
+        TouchPreviewControl.UpdatePreview(res, _draftResolutionWidth);
+    }
+
+    private void OnTouchResSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressTouchResSlider || _draftResolution is not { } res) return;
+        int snapped = res.Snapped(e.NewValue);
+        _suppressTouchResSlider = true;
+        TouchResSlider.Value = snapped;
+        _suppressTouchResSlider = false;
+        if (snapped != _draftResolutionWidth)
+        {
+            _draftResolutionWidth = snapped;
+            ApplyDraftResolutionToControls();
+        }
+    }
+
+    private void OnTouchResStepDown(object sender, RoutedEventArgs e)
+    {
+        if (_draftResolution is not { } res) return;
+        _draftResolutionWidth = res.Stepped(_draftResolutionWidth, up: false);
+        ApplyDraftResolutionToControls();
+    }
+
+    private void OnTouchResStepUp(object sender, RoutedEventArgs e)
+    {
+        if (_draftResolution is not { } res) return;
+        _draftResolutionWidth = res.Stepped(_draftResolutionWidth, up: true);
+        ApplyDraftResolutionToControls();
+    }
+
+    private void OnTouchResJumpDefault(object sender, RoutedEventArgs e)
+    {
+        if (_draftResolution is not { } res) return;
+        _draftResolutionWidth = res.MinWidth;
+        ApplyDraftResolutionToControls();
+    }
+
+    private void OnTouchResJumpSharpest(object sender, RoutedEventArgs e)
+    {
+        if (_draftResolution?.Sharpest is not { } s) return;
+        _draftResolutionWidth = s;
+        ApplyDraftResolutionToControls();
+    }
+
+    private void OnCancelResolutionPage(object sender, RoutedEventArgs e)
+    {
+        _subPage = SubPage.PhoneModel;
+        RefreshModelPage();
+        UpdatePageVisibility();
+    }
+
+    private void OnApplyResolutionPage(object sender, RoutedEventArgs e)
+    {
+        if (_draftResolution is { } res)
+        {
+            int? stored = res.Stored(_draftResolutionWidth);
+            CloseSubPage();
+            _controller.SyncSubPageActivation(_screenId, focus: false);
+            _controller.SetScreenResolution(_screenId ?? _controller.PrimaryTouchScreenId, stored);
+        }
+        else
+        {
+            CloseSubPage();
+            _controller.SyncSubPageActivation(_screenId, focus: false);
+        }
     }
 
     private void UpdateTabStyles()

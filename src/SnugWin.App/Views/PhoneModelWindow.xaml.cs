@@ -55,9 +55,12 @@ public partial class PhoneModelWindow : Window
             ?? screenCfg?.Device.Kind.SwappableKinds()
             ?? new HashSet<DeviceKind> { DeviceKind.Phone, DeviceKind.Tablet, DeviceKind.Computer };
 
-        CustomHintText.Text = _orientation == SnugWin.Core.PhoneScreen.ScreenOrientation.Landscape
-            ? "自定义分辨率 / 比例（例如 2400 × 1080 或 20 × 9）"
-            : "自定义分辨率 / 比例（例如 1080 × 2400 或 9 × 20）";
+        bool computerOnly = _allowedKinds.Count == 1 && _allowedKinds.Contains(DeviceKind.Computer);
+        CustomHintText.Text = computerOnly
+            ? "自定义分辨率（例如 1920 × 1080 或 2560 × 1440）"
+            : (_orientation == SnugWin.Core.PhoneScreen.ScreenOrientation.Landscape
+                ? "自定义比例（例如 20 × 9 或 2400 × 1080；清晰度请在「分辨率」调整）"
+                : "自定义比例（例如 9 × 20 或 1080 × 2400；清晰度请在「分辨率」调整）");
 
         if (!string.IsNullOrWhiteSpace(customTitle))
         {

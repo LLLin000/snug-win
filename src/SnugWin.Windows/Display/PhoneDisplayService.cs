@@ -15,7 +15,12 @@ internal interface IVirtualDisplayState
 
 public sealed class PhoneDisplayService : IPhoneDisplays, IAsyncDisposable
 {
-    private sealed record Screen(CherryMonitor Target, ScreenFit Fit, string Name, DateTimeOffset OnlineAt);
+    private sealed record Screen(
+        CherryMonitor Target,
+        ScreenFit Fit,
+        string Name,
+        DateTimeOffset OnlineAt,
+        IReadOnlySet<(int W, int H)> RegisteredModes);
     private sealed record UnconfirmedRequest(VddMonitor Monitor, HashSet<Guid> PriorKnownContainers);
 
     private static readonly TimeSpan OnlineTimeout = TimeSpan.FromSeconds(15);
@@ -283,7 +288,12 @@ public sealed class PhoneDisplayService : IPhoneDisplays, IAsyncDisposable
             await ApplyWidthAsync(proof, fit, fit.BaseWidth, ct).ConfigureAwait(false);
             EnsureNonCherryIntact(baselineNonCherry);
             ct.ThrowIfCancellationRequested();
-            _ready[monitor.Id] = new(proof, fit, monitor.Name!, DateTimeOffset.Now);
+            _ready[monitor.Id] = new(
+                proof,
+                fit,
+                monitor.Name!,
+                DateTimeOffset.Now,
+                fit.RegistrationOrder.Select(fit.PixelSize).ToHashSet());
             Log.Info($"Cherry 手机屏 #{monitor.Id} 已按 EDID 确认并切到 {fit}");
             return proof;
         }
@@ -395,7 +405,7 @@ public sealed class PhoneDisplayService : IPhoneDisplays, IAsyncDisposable
             var before = await ReadBaselineAsync(ct).ConfigureAwait(false);
             if (before.Unique(displayId) != old.Target || _topology.Online(old.Target) is null) return false;
             if (state is not null && !state.Any(m => m.Id == displayId && m.Enabled)) return false;
-            if (SameModes(old.Fit, fit))
+            if (SameModes(old.Fit, fit) || fit.RegistrationOrder.All(w => old.RegisteredModes.Contains(fit.PixelSize(w))))
             {
                 await ApplyWidthAsync(old.Target, fit, fit.BaseWidth, ct).ConfigureAwait(false);
                 _ready[displayId] = old with { Fit = fit };

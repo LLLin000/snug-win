@@ -28,7 +28,7 @@ Display and touch enhancements for remote Windows PCs<br>A dedicated virtual scr
 >
 > **For UU Remote VIP members**: from December 1, 2026, UU Remote moves multi-display and virtual display features to VIP. SnugWin works with UU Remote VIP as well as free CrossDesk; it is an independent community project with no commercial ties to UU Remote.
 
-> Faithfully follows the product design, multi-screen & multi-remote adapter architecture, and interaction model of upstream macOS [**zephyr4123/snug**](https://github.com/zephyr4123/snug) (`v2.9.0`, MIT License), engineered natively for **Windows 10 / 11 + NetEase UU Remote / CrossDesk**.
+> Faithfully follows the product design, multi-screen & multi-remote adapter architecture, and interaction model of upstream macOS [**zephyr4123/snug**](https://github.com/zephyr4123/snug) (`v2.10.0`, MIT License), engineered natively for **Windows 10 / 11 + NetEase UU Remote / CrossDesk**.
 
 ---
 
@@ -113,7 +113,18 @@ Configure up to **4 virtual screens** (Phone, Tablet, or Computer) under **Setti
 
 <p align="center"><img src="https://dl.zephyrxiang.com/snug/media/uu-screen-list.a161e201.png" width="48%" alt="Multiple Snug screens listed in the remote display switcher"><br><sub>Multiple Snug virtual screens in the remote display picker</sub></p>
 
-* Built-in `Assets/device-models.json` catalog covers **19 brands (~785 phones & 46 tablets)** plus common computer resolutions, alongside custom resolution/aspect input.
+* Built-in `Assets/device-models.json` catalog covers **19 brands (~785 phones & 46 tablets)** plus common computer resolutions, with UU controller auto-matching, generic ratio presets, custom aspect ratios for phones/tablets, and custom resolutions for computers.
+
+### Resolution
+
+Phone and tablet screens default to a width sized for comfortable mobile text; raise the resolution while keeping the exact same aspect ratio whenever you want more content on one screen.
+
+<p align="center"><img src="https://dl.zephyrxiang.com/snug/media/settings-resolution.be2521a8.png" width="56%" alt="Adjust Resolution window: full-screen preview, size and clarity, slider"> <img src="https://dl.zephyrxiang.com/snug/media/phone-resolution.bbc18904.png" width="25%" alt="Resolution page on the phone screen: preview, size and clarity, slider"><br><sub>Left: adjustment window in Settings (iPad landscape preview) · Right: on-screen Resolution page</sub></p>
+
+* **Preview first, then apply**: dragging the slider updates only the live scaled preview; clicking **Apply** switches modes smoothly online with no reconnect required
+* **Sharpest notch**: highlights **"最清晰" (Sharpest)** where 2× streamed pixels match the controlling screen (`660` pt on iPhone 17 Pro Max portrait); below it is softer, above it adds extra workspace
+* **Two entry points**: **Resolution** button in Settings (Home / Multi-Screen) for a large preview window, and **Resolution** inside the on-screen Model page on phones & tablets
+* **Saved per screen**: stored independently per screen and orientation; resets to default only when switching to a different model
 
 ---
 
