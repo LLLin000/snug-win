@@ -8,8 +8,11 @@ namespace SnugWin.Core.Session;
 /// </summary>
 public sealed class StreamLogActivityTracker
 {
-    public static readonly TimeSpan AdvancePairMaxGap = TimeSpan.FromSeconds(3.0);
-    public static readonly TimeSpan ActiveHoldWindow = TimeSpan.FromSeconds(2.0);
+    /// UU 的推流日志在空闲（人没操作手机）时字节增长会从 2–3 秒拉长到 8–10 秒；
+    /// 原来的 3s/2s 判据在空闲期恒为 false，会话被误判断开并撤掉虚拟屏。
+    /// 15s 覆盖空闲心跳，又短到日志真正停止时能在 15 秒内收敛。
+    public static readonly TimeSpan AdvancePairMaxGap = TimeSpan.FromSeconds(15.0);
+    public static readonly TimeSpan ActiveHoldWindow = TimeSpan.FromSeconds(15.0);
 
     private int? _serverPid;
     private long? _lastBytes;

@@ -20,14 +20,17 @@ public sealed class SessionSamplingTests
         var session = new RemoteSession();
         var log = new StreamLogActivityTracker();
         Assert.IsType<SessionTransition.Began>(Assert.Single(Sample(session, log, 0, 100, ControllerTable.FromNames("Phone"))));
-        Assert.Empty(Sample(session, log, 12, 200));
-        Assert.Empty(Sample(session, log, 14, 250));
-        Assert.Empty(Sample(session, log, 26, 300));
+        // Establish continuity first, then stretch gaps to 10s like an idle UU session.
+        Assert.Empty(Sample(session, log, 0.5, 200));
+        Assert.Empty(Sample(session, log, 1, 300));
+        Assert.Empty(Sample(session, log, 11, 400));
+        Assert.Empty(Sample(session, log, 21, 500));
+        Assert.Empty(Sample(session, log, 35, 500));
         Assert.True(session.IsConnected);
 
-        Assert.Empty(Sample(session, log, 27.5, 300));
-        Assert.IsType<SessionTransition.Interrupted>(Assert.Single(Sample(session, log, 30, 300)));
-        Assert.IsType<SessionTransition.Ended>(Assert.Single(Sample(session, log, 46, 300)));
+        // Log stops growing: hold for 15s, then disconnect and end the episode.
+        Assert.IsType<SessionTransition.Interrupted>(Assert.Single(Sample(session, log, 37, 500)));
+        Assert.IsType<SessionTransition.Ended>(Assert.Single(Sample(session, log, 53, 500)));
         Assert.False(session.InEpisode);
     }
 
@@ -36,11 +39,13 @@ public sealed class SessionSamplingTests
     {
         var log = new StreamLogActivityTracker();
         Assert.False(log.Observe(42, 100, true, Start));
-        Assert.Null(log.Observe(42, 200, true, Start.AddSeconds(12)));
-        Assert.Null(log.Observe(42, 300, true, Start.AddSeconds(24)));
-        Assert.False(log.Observe(42, 400, true, Start.AddSeconds(24.5)));
-        Assert.True(log.Observe(42, 500, true, Start.AddSeconds(25)));
-        Assert.False(log.Observe(42, 500, true, Start.AddSeconds(37), wasConnected: true));
+        Assert.Null(log.Observe(42, 200, true, Start.AddSeconds(18)));
+        Assert.Null(log.Observe(42, 300, true, Start.AddSeconds(36)));
+        // A long gap cannot prove streaming; the first short-step advance after it only primes continuity.
+        Assert.False(log.Observe(42, 400, true, Start.AddSeconds(36.5)));
+        Assert.True(log.Observe(42, 500, true, Start.AddSeconds(37)));
+        // The 15s hold expires with no further growth, even if the session was already connected.
+        Assert.False(log.Observe(42, 500, true, Start.AddSeconds(53), wasConnected: true));
     }
 
     [Theory]
@@ -90,10 +95,13 @@ public sealed class SessionSamplingTests
                 Sample(session, log, seconds, file.Length, controllers);
                 Assert.Equal(tick >= 2, session.IsConnected);
             }
+            // Stop writing; the active hold is now 15s, so the session stays connected until t=28.
             Volatile.Write(ref clockSeconds, 16);
             var noControllers = probe.Poll(77, Start.AddSeconds(16));
-            Assert.IsType<SessionTransition.Interrupted>(Assert.Single(Sample(session, log, 16, file.Length, noControllers)));
-            Assert.IsType<SessionTransition.Ended>(Assert.Single(Sample(session, log, 32, file.Length, noControllers)));
+            Assert.Empty(Sample(session, log, 16, file.Length, noControllers));
+            Assert.True(session.IsConnected);
+            Assert.IsType<SessionTransition.Interrupted>(Assert.Single(Sample(session, log, 28.5, file.Length, noControllers)));
+            Assert.IsType<SessionTransition.Ended>(Assert.Single(Sample(session, log, 44.5, file.Length, noControllers)));
             Assert.Equal(1, Volatile.Read(ref reads));
         }
         finally

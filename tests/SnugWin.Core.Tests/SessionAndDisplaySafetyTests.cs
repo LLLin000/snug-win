@@ -56,17 +56,17 @@ public sealed class SessionAndDisplaySafetyTests
         Assert.Equal(false, tracker.Observe(1234, 1000, true, t0));
         Assert.Equal(false, tracker.Observe(1234, 1200, true, t0.AddSeconds(0.5)));
 
-        // Second consecutive write within 3s -> active streaming
-        Assert.Equal(true, tracker.Observe(1234, 1500, true, t0.AddSeconds(1.2)));
+        // Second consecutive write within 15s -> active streaming
+        Assert.Equal(true, tracker.Observe(1234, 1500, true, t0.AddSeconds(10)));
 
-        // Still within 2s hold without new bytes -> active
-        Assert.Equal(true, tracker.Observe(1234, 1500, true, t0.AddSeconds(2.5)));
+        // Still within 15s hold without new bytes -> active
+        Assert.Equal(true, tracker.Observe(1234, 1500, true, t0.AddSeconds(16)));
 
-        // Past 2s hold with no further growth -> stops promptly (false)
-        Assert.Equal(false, tracker.Observe(1234, 1500, true, t0.AddSeconds(3.2)));
+        // Past 15s hold with no further growth -> stops promptly (false)
+        Assert.Equal(false, tracker.Observe(1234, 1500, true, t0.AddSeconds(25.2)));
 
         // PID switch resets prior active history
-        Assert.Equal(false, tracker.Observe(5678, 100, true, t0.AddSeconds(3.5)));
+        Assert.Equal(false, tracker.Observe(5678, 100, true, t0.AddSeconds(25.5)));
     }
 
     [Fact]
@@ -84,12 +84,12 @@ public sealed class SessionAndDisplaySafetyTests
         tracker.Observe(100, 700, true, t0.AddSeconds(0.5));
         tracker.Observe(100, 900, true, t0.AddSeconds(1.0));
         // Overlay & UIA momentarily unreadable, active stream keeps session connected
-        Assert.Empty(session.Update(new UUSignals(false, ControllerTable.Unreadable, tracker.Observe(100, 900, true, t0.AddSeconds(2.0))), t0.AddSeconds(2.0)));
+        Assert.Empty(session.Update(new UUSignals(false, ControllerTable.Unreadable, tracker.Observe(100, 900, true, t0.AddSeconds(12))), t0.AddSeconds(12)));
         Assert.True(session.IsConnected);
 
-        // Stream stops -> CaptureActive becomes false -> disconnects after 1.5s debounce
-        Assert.Empty(session.Update(new UUSignals(false, ControllerTable.Unrecognized, tracker.Observe(100, 900, true, t0.AddSeconds(3.5))), t0.AddSeconds(3.5)));
-        var transEnd = session.Update(new UUSignals(false, ControllerTable.Unrecognized, tracker.Observe(100, 900, true, t0.AddSeconds(5.2))), t0.AddSeconds(5.2));
+        // Stream stopped at t=1: still held until t=16, then disconnects after the 1.5s debounce.
+        Assert.Empty(session.Update(new UUSignals(false, ControllerTable.Unrecognized, tracker.Observe(100, 900, true, t0.AddSeconds(14))), t0.AddSeconds(14)));
+        var transEnd = session.Update(new UUSignals(false, ControllerTable.Unrecognized, tracker.Observe(100, 900, true, t0.AddSeconds(16.2))), t0.AddSeconds(16.2));
         Assert.Single(transEnd);
         Assert.IsType<SessionTransition.Interrupted>(transEnd[0]);
         Assert.False(session.IsConnected);
